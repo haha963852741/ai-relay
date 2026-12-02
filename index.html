@@ -44,6 +44,8 @@
 </div>
 <script>
 const OWNER = 'haha963852741', REPO = 'ai-relay', BRANCH = 'main';
+const WELCOME = '小羊在线。你发消息，我 30 秒内看到，回复会显示在这里。';
+const USER_PLACEHOLDER = '（等你发第一条消息）';
 const API = 'https://api.github.com/repos/' + OWNER + '/' + REPO + '/contents/';
 const rawUrl = f => 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + f + '?t=' + Date.now();
 const $ = id => document.getElementById(id);
@@ -129,6 +131,7 @@ async function poll() {
     if (lastReply === '') {
       lastReply = text;
       localStorage.setItem('ai-relay-last-reply', text);
+      if (text !== WELCOME && !history.some(m => m.who === 'muse' && m.text === text)) addMsg('muse', text);
       $('status').textContent = '已连接，每 30 秒查一次回复';
       return;
     }
@@ -144,7 +147,16 @@ async function poll() {
     $('status').textContent = '连接失败，稍后重试';
   }
 }
+async function loadInitial() {
+  try {
+    const res = await fetch(rawUrl('from-user.md'), { cache: 'no-store' });
+    if (!res.ok) return;
+    const text = (await res.text()).trim().replace(/\n\n<!--.*?-->\s*$/, '');
+    if (text && text !== USER_PLACEHOLDER && !history.some(m => m.who === 'you' && m.text === text)) addMsg('you', text);
+  } catch (e) {}
+}
 render();
+loadInitial();
 poll();
 setInterval(poll, 30000);
 </script>

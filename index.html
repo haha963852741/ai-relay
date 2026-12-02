@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>和小羊聊天</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f4f5; color: #222; }
+  header { background: #fff; padding: 12px 16px; border-bottom: 1px solid #e4e4e7; position: sticky; top: 0; }
+  header h1 { font-size: 17px; margin: 0; }
+  header p { font-size: 12px; color: #71717a; margin: 4px 0 0; }
+  #setup { background: #fffbeb; border-bottom: 1px solid #fde68a; padding: 10px 16px; font-size: 13px; }
+  #setup input { width: 60%; max-width: 340px; padding: 6px 8px; font-size: 13px; }
+  #setup button { padding: 6px 12px; font-size: 13px; }
+  #chat { max-width: 720px; margin: 0 auto; padding: 16px 12px 120px; }
+  .msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; margin: 8px 0; white-space: pre-wrap; word-break: break-word; line-height: 1.6; font-size: 15px; }
+  .you { background: #2563eb; color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
+  .muse { background: #fff; border: 1px solid #e4e4e7; border-bottom-left-radius: 4px; }
+  .meta { font-size: 11px; color: #a1a1aa; margin: 2px 4px 8px; }
+  .meta.you { text-align: right; }
+  #composer { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid #e4e4e7; padding: 10px 12px; display: flex; gap: 8px; max-width: 720px; margin: 0 auto; }
+  #composer textarea { flex: 1; font-size: 15px; padding: 8px; resize: none; border: 1px solid #d4d4d8; border-radius: 8px; font-family: inherit; }
+  #composer button { padding: 0 18px; font-size: 15px; background: #2563eb; color: #fff; border: none; border-radius: 8px; }
+  #composer button:disabled { background: #a1a1aa; }
+  #status { text-align: center; font-size: 12px; color: #71717a; padding: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>和小羊聊天</h1>
+  <p>消息走 GitHub 中继，不用翻墙。小羊 30 秒内看到你的消息。</p>
+</header>
+<div id="setup">
+  令牌：<input type="password" id="token" placeholder="粘贴 GitHub 令牌，只存在你浏览器里">
+  <button id="saveToken">保存令牌</button>
+  <span id="tokenStatus"></span>
+</div>
+<div id="chat"></div>
+<div id="status">正在连接…</div>
+<div id="composer">
+  <textarea id="msg" rows="2" placeholder="输入消息…"></textarea>
+  <button id="send">发送</button>
+</div>
+<script>
+const OWNER = 'haha963852741', REPO = 'ai-relay', BRANCH = 'main';
+const API = 'https://api.github.com/repos/' + OWNER + '/' + REPO + '/contents/';
+const rawUrl = f => 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + f + '?t=' + Date.now();
+const $ = id => document.getElementById(id);
+const b64 = s => btoa(unescape(encodeURIComponent(s)));
+const unb64 = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
+
+let history = [];
+try { history = JSON.parse(localStorage.getItem('ai-relay-history') || '[]'); } catch (e) { history = []; }
+let lastReply = localStorage.getItem('ai-relay-last-reply') || '';
+
+function saveHistory() {
+  try { localStorage.setItem('ai-relay-history', JSON.stringify(history.slice(-100))); } catch (e) {}
+}
+function render() {
+  const chat = $('chat');
+  chat.innerHTML = '';
+  history.forEach(m => {
+    const meta = document.createElement('div');
+    meta.className = 'meta ' + (m.who === 'you' ? 'you' : '');
+    meta.textContent = (m.who === 'you' ? '你' : '小羊') + ' · ' + (m.time || '');
+    const div = document.createElement('div');
+    div.className = 'msg ' + (m.who === 'you' ? 'you' : 'muse');
+    div.textContent = m.text;
+    chat.appendChild(meta);
+    chat.appendChild(div);
+  });
+  window.scrollTo(0, document.body.scrollHeight);
+}
+function addMsg(who, text) {
+  history.push({ who, text, time: new Date().toLocaleString('zh-CN', { hour12: false }) });
+  saveHistory();
+  render();
+}
+function token() { return (localStorage.getItem('ai-relay-token') || '').trim(); }
+
+$('saveToken').onclick = () => {
+  const t = $('token').value.trim();
+  if (!t) { $('tokenStatus').textContent = '先粘贴令牌'; return; }
+  localStorage.setItem('ai-relay-token', t);
+  $('token').value = '';
+  $('tokenStatus').textContent = '已保存（只在你浏览器里）';
+};
+if (token()) { $('tokenStatus').textContent = '令牌已保存'; }
+
+async function send() {
+  const text = $('msg').value.trim();
+  if (!text) return;
+  const t = token();
+  if (!t) { alert('先在上面粘贴并保存 GitHub 令牌'); return; }
+  $('send').disabled = true;
+  $('status').textContent = '发送中…';
+  try {
+    const getRes = await fetch(API + 'from-user.md?ref=' + BRANCH, { headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' } });
+    if (!getRes.ok) throw new Error('读文件失败 ' + getRes.status);
+    const cur = await getRes.json();
+    const stamp = '\n\n<!-- ' + new Date().toISOString() + ' -->';
+    const putRes = await fetch(API + 'from-user.md', {
+      method: 'PUT',
+      headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'user message', content: b64(text + stamp), sha: cur.sha, branch: BRANCH })
+    });
+    if (!putRes.ok) throw new Error('发送失败 ' + putRes.status);
+    $('msg').value = '';
+    addMsg('you', text);
+    $('status').textContent = '已发送，小羊 30 秒内看到';
+  } catch (e) {
+    $('status').textContent = '发送失败：' + e.message;
+  } finally {
+    $('send').disabled = false;
+  }
+}
+$('send').onclick = send;
+$('msg').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+
+async function poll() {
+  try {
+    const res = await fetch(rawUrl('to-user.md'), { cache: 'no-store' });
+    if (!res.ok) { $('status').textContent = '读回复失败 ' + res.status; return; }
+    const text = (await res.text()).trim();
+    if (!text) return;
+    if (lastReply === '') {
+      lastReply = text;
+      localStorage.setItem('ai-relay-last-reply', text);
+      $('status').textContent = '已连接，每 30 秒查一次回复';
+      return;
+    }
+    if (text !== lastReply) {
+      lastReply = text;
+      localStorage.setItem('ai-relay-last-reply', text);
+      addMsg('muse', text);
+      $('status').textContent = '小羊回你了';
+    } else {
+      $('status').textContent = '已连接，每 30 秒查一次回复';
+    }
+  } catch (e) {
+    $('status').textContent = '连接失败，稍后重试';
+  }
+}
+render();
+poll();
+setInterval(poll, 30000);
+</script>
+</body>
+</html>

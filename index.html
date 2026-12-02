@@ -2,45 +2,552 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>和小羊聊天</title>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f4f5; color: #222; }
-  header { background: #fff; padding: 12px 16px; border-bottom: 1px solid #e4e4e7; position: sticky; top: 0; }
-  header h1 { font-size: 17px; margin: 0; }
-  header p { font-size: 12px; color: #71717a; margin: 4px 0 0; }
-  #setup { background: #fffbeb; border-bottom: 1px solid #fde68a; padding: 10px 16px; font-size: 13px; }
-  #setup input { width: 60%; max-width: 340px; padding: 6px 8px; font-size: 13px; }
-  #setup button { padding: 6px 12px; font-size: 13px; }
-  #chat { max-width: 720px; margin: 0 auto; padding: 16px 12px 120px; }
-  .msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; margin: 8px 0; white-space: pre-wrap; word-break: break-word; line-height: 1.6; font-size: 15px; }
-  .you { background: #2563eb; color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
-  .muse { background: #fff; border: 1px solid #e4e4e7; border-bottom-left-radius: 4px; }
-  .meta { font-size: 11px; color: #a1a1aa; margin: 2px 4px 8px; }
-  .meta.you { text-align: right; }
-  #composer { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid #e4e4e7; padding: 10px 12px; display: flex; gap: 8px; max-width: 720px; margin: 0 auto; }
-  #composer textarea { flex: 1; font-size: 15px; padding: 8px; resize: none; border: 1px solid #d4d4d8; border-radius: 8px; font-family: inherit; }
-  #composer button { padding: 0 18px; font-size: 15px; background: #2563eb; color: #fff; border: none; border-radius: 8px; }
-  #composer button:disabled { background: #a1a1aa; }
-  #status { text-align: center; font-size: 12px; color: #71717a; padding: 6px; }
+  :root {
+    --bg: #fbfaf8;
+    --surface: #ffffff;
+    --bubble-you: #eeece6;
+    --ink: #1c1917;
+    --ink-secondary: #78716c;
+    --ink-muted: #a8a29e;
+    --border: rgba(28, 25, 23, 0.07);
+    --border-strong: rgba(28, 25, 23, 0.14);
+    --accent: #1c1917;
+    --accent-hover: #332f2c;
+    --col-width: 680px;
+    --avatar-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233f3b36' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 10.5C6.2 10.2 5.5 9 6 7.8c.5-1.2 1.8-1.5 2.8-1 .4-1.3 1.8-2.1 3.2-2.1s2.8.8 3.2 2.1c1-.5 2.3-.2 2.8 1 .5 1.2-.2 2.4-1.5 2.7'/%3E%3Cpath d='M6.5 11.2c-1.4.2-2.4 1.1-2.2 2.2.2.9 1.1 1.4 2.2 1.2'/%3E%3Cpath d='M17.5 11.2c1.4.2 2.4 1.1 2.2 2.2-.2.9-1.1 1.4-2.2 1.2'/%3E%3Cpath d='M7 11.5v2.3c0 3 2.2 5.2 5 5.2s5-2.2 5-5.2v-2.3'/%3E%3Ccircle cx='10' cy='13.5' r='.75' fill='%233f3b36' stroke='none'/%3E%3Ccircle cx='14' cy='13.5' r='.75' fill='%233f3b36' stroke='none'/%3E%3Cpath d='M11.1 15.8c.5.4 1.3.4 1.8 0'/%3E%3C/svg%3E");
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html {
+    background: var(--bg);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Minimal sticky header */
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgba(251, 250, 248, 0.84);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .header-inner {
+    position: relative;
+    max-width: var(--col-width);
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-avatar {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background-color: #f4f1ea;
+    border: 1px solid var(--border);
+    background-image: var(--avatar-icon);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 18px 18px;
+  }
+
+  .brand-text {
+    min-width: 0;
+  }
+
+  header h1 {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    margin: 0;
+    line-height: 1.3;
+    color: var(--ink);
+  }
+
+  header p {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    margin: 2px 0 0;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Subtle collapsible token settings */
+  #setup {
+    position: static;
+    flex-shrink: 0;
+  }
+
+  #setup summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--ink-secondary);
+    background: rgba(28, 25, 23, 0.035);
+    border: 1px solid transparent;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    user-select: none;
+  }
+
+  #setup summary::-webkit-details-marker {
+    display: none;
+  }
+
+  #setup summary:hover {
+    background: rgba(28, 25, 23, 0.06);
+    color: var(--ink);
+  }
+
+  #setup[open] summary {
+    background: var(--surface);
+    border-color: var(--border-strong);
+    color: var(--ink);
+  }
+
+  #setup summary::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-right: 1.4px solid currentColor;
+    border-bottom: 1.4px solid currentColor;
+    transform: rotate(45deg) translateY(-1px);
+    opacity: 0.6;
+    transition: transform 0.18s ease;
+    margin-left: 1px;
+  }
+
+  #setup[open] summary::after {
+    transform: rotate(-135deg) translateY(-1px);
+  }
+
+  .setup-sep {
+    opacity: 0.35;
+  }
+
+  #tokenStatus {
+    color: var(--ink-secondary);
+    max-width: 150px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #tokenStatus:empty::after {
+    content: "未设置";
+    color: #b45309;
+  }
+
+  .setup-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 24px;
+    width: min(440px, calc(100% - 48px));
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    padding: 14px;
+    box-shadow: 0 12px 32px rgba(28, 25, 23, 0.09), 0 2px 6px rgba(28, 25, 23, 0.04);
+    z-index: 40;
+  }
+
+  .setup-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #setup input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px;
+    font-size: 13.5px;
+    font-family: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    outline: none;
+    transition: border-color 0.18s ease, background-color 0.18s ease;
+  }
+
+  #setup input:focus {
+    background: var(--surface);
+    border-color: rgba(28, 25, 23, 0.32);
+  }
+
+  #setup input::placeholder {
+    color: var(--ink-muted);
+  }
+
+  #setup button {
+    flex-shrink: 0;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 500;
+    font-family: inherit;
+    background: var(--accent);
+    color: #fbfaf8;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background-color 0.18s ease;
+  }
+
+  #setup button:hover {
+    background: var(--accent-hover);
+  }
+
+  .setup-hint {
+    margin: 8px 2px 0;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    line-height: 1.5;
+  }
+
+  /* Centered narrow chat column */
+  main {
+    max-width: var(--col-width);
+    margin: 0 auto;
+    padding: 28px 24px 168px;
+  }
+
+  #chat {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #chat:empty {
+    min-height: 46vh;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
+
+  #chat:empty::before {
+    content: "和小羊打个招呼吧";
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--ink-secondary);
+    letter-spacing: 0.02em;
+  }
+
+  #chat:empty::after {
+    content: "消息经由 GitHub 中继，小羊会在 30 秒内看到并回复";
+    font-size: 13px;
+    color: var(--ink-muted);
+    margin-top: 8px;
+    line-height: 1.6;
+  }
+
+  .meta {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    margin: 22px 0 6px;
+    letter-spacing: 0.01em;
+    line-height: 1.4;
+  }
+
+  .meta:first-child {
+    margin-top: 4px;
+  }
+
+  .meta:not(.you) {
+    align-self: flex-start;
+    margin-left: 42px;
+  }
+
+  .meta.you {
+    align-self: flex-end;
+    text-align: right;
+    margin-right: 4px;
+  }
+
+  .msg {
+    position: relative;
+    max-width: 78%;
+    padding: 12px 16px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.72;
+    font-size: 15px;
+    letter-spacing: 0.01em;
+  }
+
+  /* User message: right-aligned soft bubble */
+  .msg.you {
+    align-self: flex-end;
+    background: var(--bubble-you);
+    color: var(--ink);
+    border-radius: 18px 18px 5px 18px;
+    border: 1px solid rgba(28, 25, 23, 0.045);
+  }
+
+  /* Assistant message: left-aligned with small avatar badge */
+  .msg.muse {
+    align-self: flex-start;
+    margin-left: 42px;
+    max-width: calc(86% - 42px);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 6px 18px 18px 18px;
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(28, 25, 23, 0.028);
+  }
+
+  .msg.muse::before {
+    content: "";
+    position: absolute;
+    left: -42px;
+    top: 2px;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background-color: #f4f1ea;
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+    background-image: var(--avatar-icon);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 18px 18px;
+  }
+
+  /* Floating bottom composer dock */
+  .dock {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 20;
+    padding: 26px 24px calc(12px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(
+      to top,
+      var(--bg) 70%,
+      rgba(251, 250, 248, 0.92) 86%,
+      rgba(251, 250, 248, 0)
+    );
+    pointer-events: none;
+  }
+
+  .dock-inner {
+    max-width: var(--col-width);
+    margin: 0 auto;
+    pointer-events: auto;
+  }
+
+  #composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid rgba(28, 25, 23, 0.09);
+    border-radius: 22px;
+    padding: 10px 10px 10px 16px;
+    box-shadow: 0 6px 24px rgba(28, 25, 23, 0.06), 0 1px 3px rgba(28, 25, 23, 0.03);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  #composer:focus-within {
+    border-color: rgba(28, 25, 23, 0.2);
+    box-shadow: 0 10px 30px rgba(28, 25, 23, 0.09), 0 2px 6px rgba(28, 25, 23, 0.04);
+  }
+
+  #composer textarea {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    resize: none;
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--ink);
+    padding: 4px 0;
+    min-height: 44px;
+    max-height: 140px;
+  }
+
+  #composer textarea::placeholder {
+    color: var(--ink-muted);
+  }
+
+  #composer button {
+    flex-shrink: 0;
+    height: 36px;
+    padding: 0 16px;
+    border: none;
+    border-radius: 14px;
+    background: var(--accent);
+    color: #fbfaf8;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: background-color 0.18s ease, transform 0.12s ease, opacity 0.18s ease;
+  }
+
+  #composer button:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  #composer button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  #composer button:disabled {
+    background: #d6d3cd;
+    color: #fafaf9;
+    cursor: not-allowed;
+  }
+
+  #status {
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    margin-top: 8px;
+    line-height: 1.4;
+    letter-spacing: 0.01em;
+  }
+
+  /* Mobile optimization */
+  @media (max-width: 600px) {
+    .header-inner {
+      padding: 10px 16px;
+    }
+
+    header p {
+      display: none;
+    }
+
+    #tokenStatus {
+      max-width: 104px;
+    }
+
+    .setup-panel {
+      right: 16px;
+      width: calc(100% - 32px);
+    }
+
+    #setup input {
+      font-size: 16px;
+    }
+
+    main {
+      padding: 20px 16px 156px;
+    }
+
+    .meta:not(.you) {
+      margin-left: 36px;
+    }
+
+    .msg {
+      max-width: 84%;
+      padding: 11px 14px;
+      font-size: 15px;
+    }
+
+    .msg.muse {
+      margin-left: 36px;
+      max-width: calc(92% - 36px);
+    }
+
+    .msg.muse::before {
+      left: -36px;
+      width: 26px;
+      height: 26px;
+      background-size: 16px 16px;
+    }
+
+    .dock {
+      padding: 20px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #composer {
+      border-radius: 20px;
+      padding: 8px 8px 8px 14px;
+    }
+
+    #composer textarea {
+      font-size: 16px;
+    }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>和小羊聊天</h1>
-  <p>消息走 GitHub 中继，不用翻墙。小羊 30 秒内看到你的消息。</p>
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-avatar" aria-hidden="true"></span>
+      <div class="brand-text">
+        <h1>和小羊聊天</h1>
+        <p>GitHub 中继 · 免翻墙 · 30 秒内送达</p>
+      </div>
+    </div>
+    <details id="setup">
+      <summary>
+        <span>令牌</span>
+        <span class="setup-sep">·</span>
+        <span id="tokenStatus"></span>
+      </summary>
+      <div class="setup-panel">
+        <div class="setup-row">
+          <input type="password" id="token" placeholder="粘贴 GitHub 令牌，只存在你浏览器里" autocomplete="off">
+          <button type="button" id="saveToken">保存令牌</button>
+        </div>
+        <p class="setup-hint">令牌仅保存在当前浏览器本地，不会上传到任何第三方。</p>
+      </div>
+    </details>
+  </div>
 </header>
-<div id="setup">
-  令牌：<input type="password" id="token" placeholder="粘贴 GitHub 令牌，只存在你浏览器里">
-  <button id="saveToken">保存令牌</button>
-  <span id="tokenStatus"></span>
-</div>
-<div id="chat"></div>
-<div id="status">正在连接…</div>
-<div id="composer">
-  <textarea id="msg" rows="2" placeholder="输入消息…"></textarea>
-  <button id="send">发送</button>
+<main>
+  <div id="chat"></div>
+</main>
+<div class="dock">
+  <div class="dock-inner">
+    <div id="composer">
+      <textarea id="msg" rows="2" placeholder="给小羊发消息…"></textarea>
+      <button type="button" id="send">发送</button>
+    </div>
+    <div id="status">正在连接…</div>
+  </div>
 </div>
 <script>
 const OWNER = 'haha963852741', REPO = 'ai-relay', BRANCH = 'main';

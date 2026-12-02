@@ -271,7 +271,7 @@
   }
 
   #chat:empty::after {
-    content: "消息经由 GitHub 中继，小羊会在 10 秒内看到并回复";
+    content: "消息经由 GitHub 中继，小羊收到后回复会即时显示在这里";
     font-size: 13px;
     color: var(--ink-muted);
     margin-top: 8px;
@@ -519,7 +519,7 @@
       <span class="brand-avatar" aria-hidden="true"></span>
       <div class="brand-text">
         <h1>和小羊聊天</h1>
-        <p>GitHub 中继 · 免翻墙 · 10 秒内送达</p>
+        <p>GitHub 中继 · 免翻墙 · 秒级刷新</p>
       </div>
     </div>
     <details id="setup">
@@ -553,31 +553,79 @@
 <script>
 const OWNER = 'haha963852741', REPO = 'ai-relay', BRANCH = 'main';
 const WELCOME = '小羊在线。你发消息，我 10 秒内看到，回复会显示在这里。';
+const WELCOME_ALT = '小羊在线。你发消息，我 30 秒内看到，回复会显示在这里。';
 const USER_PLACEHOLDER = '（等你发第一条消息）';
+const FAST_POLL_MS = 2000;
+const NORMAL_POLL_MS = 3000;
+const HIDDEN_POLL_MS = 10000;
+const FAST_WINDOW_MS = 180000;
+const MAX_QUEUE_WINDOW_MS = 1800000;
+
 const API = 'https://api.github.com/repos/' + OWNER + '/' + REPO + '/contents/';
 const rawUrl = f => 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + f + '?t=' + Date.now();
 const $ = id => document.getElementById(id);
-const b64 = s => btoa(unescape(encodeURIComponent(s)));
-const unb64 = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
+const stripStamp = s => (s || '').replace(/\n*\s*<!--[\s\S]*?-->\s*$/, '').trim();
+const b64 = s => {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+};
+const unb64 = s => {
+  const bin = atob((s || '').replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+};
 
 let history = [];
 try { history = JSON.parse(localStorage.getItem('ai-relay-history') || '[]'); } catch (e) { history = []; }
 let lastReply = localStorage.getItem('ai-relay-last-reply') || '';
 let lastReplySha = localStorage.getItem('ai-relay-last-reply-sha') || '';
+let awaitingSince = Number(localStorage.getItem('ai-relay-awaiting-since') || '0') || 0;
 
-// Read a relay file fresh: prefer the GitHub Contents API with the user's
-// token (authoritative, no CDN cache); fall back to raw without a token.
-async function fetchFile(name) {
+const etagCache = {};
+const fileCache = {};
+let pollTimer = null;
+let pollInFlight = false;
+let repollQueued = false;
+let lastPollDoneAt = 0;
+let fastPollCount = 0;
+
+function token() { return (localStorage.getItem('ai-relay-token') || '').trim(); }
+
+// Read a relay file fresh via GitHub Contents API with cache:'no-store' and
+// conditional ETag (304 Not Modified consumes 0 GitHub API rate-limit quota).
+// Even without a token, try the API with ETag first to avoid raw's 300s CDN lag,
+// falling back to raw only on 403/429 rate-limit responses.
+async function fetchFile(name, opts = {}) {
   const t = token();
-  if (t) {
-    const res = await fetch(API + name + '?ref=' + BRANCH, { headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' }, cache: 'no-store' });
-    if (!res.ok) throw new Error('API ' + res.status);
-    const data = await res.json();
-    return { text: unb64(data.content || '').trim(), sha: data.sha || '' };
+  const headers = { 'Accept': 'application/vnd.github+json' };
+  if (t) headers['Authorization'] = 'Bearer ' + t;
+  const knownEtag = opts.conditional && !opts.bypassEtag ? etagCache[name] : '';
+  if (knownEtag && fileCache[name]) headers['If-None-Match'] = knownEtag;
+
+  const res = await fetch(API + name + '?ref=' + BRANCH, { headers, cache: 'no-store' });
+  if (res.status === 304 && fileCache[name]) {
+    return { ...fileCache[name], notModified: true };
   }
-  const res = await fetch(rawUrl(name), { cache: 'no-store' });
-  if (!res.ok) throw new Error('raw ' + res.status);
-  return { text: (await res.text()).trim(), sha: '' };
+  if (res.ok) {
+    const data = await res.json();
+    const raw = unb64(data.content || '').trim();
+    const sha = data.sha || '';
+    const etag = res.headers.get('ETag') || (sha ? '"' + sha + '"' : '');
+    if (etag) etagCache[name] = etag;
+    const entry = { raw, text: stripStamp(raw), sha, notModified: false };
+    fileCache[name] = entry;
+    return entry;
+  }
+  if (!t && (res.status === 403 || res.status === 429)) {
+    const rawRes = await fetch(rawUrl(name), { cache: 'no-store' });
+    if (!rawRes.ok) throw new Error('raw ' + rawRes.status);
+    const raw = (await rawRes.text()).trim();
+    return { raw, text: stripStamp(raw), sha: '', notModified: false };
+  }
+  throw new Error('API ' + res.status);
 }
 
 function saveHistory() {
@@ -592,7 +640,7 @@ function render() {
     meta.textContent = (m.who === 'you' ? '你' : '小羊') + ' · ' + (m.time || '');
     const div = document.createElement('div');
     div.className = 'msg ' + (m.who === 'you' ? 'you' : 'muse');
-    div.textContent = m.text;
+    div.textContent = stripStamp(m.text);
     chat.appendChild(meta);
     chat.appendChild(div);
   });
@@ -603,7 +651,41 @@ function addMsg(who, text) {
   saveHistory();
   render();
 }
-function token() { return (localStorage.getItem('ai-relay-token') || '').trim(); }
+
+function setAwaiting(ts) {
+  awaitingSince = ts || 0;
+  try {
+    if (awaitingSince > 0) localStorage.setItem('ai-relay-awaiting-since', String(awaitingSince));
+    else localStorage.removeItem('ai-relay-awaiting-since');
+  } catch (e) {}
+}
+
+function currentIntervalMs() {
+  if (document.visibilityState === 'hidden') return HIDDEN_POLL_MS;
+  if (awaitingSince > 0 && (Date.now() - awaitingSince) < FAST_WINDOW_MS) return FAST_POLL_MS;
+  return NORMAL_POLL_MS;
+}
+
+function scheduleNextPoll(delayOverride) {
+  if (pollTimer) clearTimeout(pollTimer);
+  const delay = typeof delayOverride === 'number' ? delayOverride : currentIntervalMs();
+  pollTimer = setTimeout(() => poll(false), delay);
+}
+
+function updateIdleOrWaitingStatus() {
+  if (awaitingSince > 0) {
+    const waitedSec = Math.max(1, Math.round((Date.now() - awaitingSince) / 1000));
+    if (waitedSec < 20) {
+      $('status').textContent = '已发送，正在等待小羊回复（每 2 秒查一次）…';
+    } else if (waitedSec < 75) {
+      $('status').textContent = '小羊正在处理中（已等待 ' + waitedSec + ' 秒）…';
+    } else {
+      $('status').textContent = '中继响应较慢（已等待 ' + waitedSec + ' 秒），消息已安全保存在仓库队列，恢复后自动补回';
+    }
+  } else {
+    $('status').textContent = '已连接 · 前台每 3 秒自动查回复';
+  }
+}
 
 $('saveToken').onclick = () => {
   const t = $('token').value.trim();
@@ -611,8 +693,38 @@ $('saveToken').onclick = () => {
   localStorage.setItem('ai-relay-token', t);
   $('token').value = '';
   $('tokenStatus').textContent = '已保存（只在你浏览器里）';
+  triggerImmediatePoll();
 };
 if (token()) { $('tokenStatus').textContent = '令牌已保存'; }
+
+async function putUserMessageOnce(t, text) {
+  const getRes = await fetch(API + 'from-user.md?ref=' + BRANCH, {
+    headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' },
+    cache: 'no-store'
+  });
+  if (!getRes.ok) throw new Error('读文件失败 ' + getRes.status);
+  const cur = await getRes.json();
+  let combined = text;
+  // If an earlier user message is still awaiting a reply, keep both in from-user.md
+  // so an unpolled outage window never overwrites-away the earlier question.
+  if (awaitingSince > 0 && (Date.now() - awaitingSince) < MAX_QUEUE_WINDOW_MS) {
+    const prevClean = stripStamp(unb64(cur.content || '').trim());
+    if (prevClean && prevClean !== USER_PLACEHOLDER) {
+      combined = prevClean + '\n\n---\n\n' + text;
+    }
+  }
+  const stamp = '\n\n<!-- ' + new Date().toISOString() + ' -->';
+  return fetch(API + 'from-user.md', {
+    method: 'PUT',
+    headers: {
+      'Authorization': 'Bearer ' + t,
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    },
+    cache: 'no-store',
+    body: JSON.stringify({ message: 'user message', content: b64(combined + stamp), sha: cur.sha, branch: BRANCH })
+  });
+}
 
 async function send() {
   const text = $('msg').value.trim();
@@ -622,19 +734,18 @@ async function send() {
   $('send').disabled = true;
   $('status').textContent = '发送中…';
   try {
-    const getRes = await fetch(API + 'from-user.md?ref=' + BRANCH, { headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' } });
-    if (!getRes.ok) throw new Error('读文件失败 ' + getRes.status);
-    const cur = await getRes.json();
-    const stamp = '\n\n<!-- ' + new Date().toISOString() + ' -->';
-    const putRes = await fetch(API + 'from-user.md', {
-      method: 'PUT',
-      headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'user message', content: b64(text + stamp), sha: cur.sha, branch: BRANCH })
-    });
+    let putRes = await putUserMessageOnce(t, text);
+    if (putRes.status === 409) {
+      // Optimistic lock retry once with freshly fetched blob sha
+      putRes = await putUserMessageOnce(t, text);
+    }
     if (!putRes.ok) throw new Error('发送失败 ' + putRes.status);
     $('msg').value = '';
+    setAwaiting(Date.now());
+    fastPollCount = 0;
     addMsg('you', text);
-    $('status').textContent = '已发送，小羊 10 秒内看到';
+    $('status').textContent = '已发送，正在等待小羊回复（每 2 秒查一次）…';
+    scheduleNextPoll(FAST_POLL_MS);
   } catch (e) {
     $('status').textContent = '发送失败：' + e.message;
   } finally {
@@ -646,46 +757,111 @@ $('msg').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
 });
 
-async function poll() {
+async function poll(immediate) {
+  if (pollInFlight) {
+    if (immediate) repollQueued = true;
+    return;
+  }
+  pollInFlight = true;
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
   try {
-    const f = await fetchFile('to-user.md');
-    const text = f.text;
-    if (!text) return;
+    let bypassEtag = false;
+    if (awaitingSince > 0) {
+      fastPollCount++;
+      if (fastPollCount % 5 === 0) bypassEtag = true;
+    }
+    const f = await fetchFile('to-user.md', { conditional: true, bypassEtag });
+    lastPollDoneAt = Date.now();
+    const raw = f.raw;
+    const clean = f.text;
+    if (!clean) return;
+
     if (lastReply === '') {
-      lastReply = text;
+      lastReply = raw;
       lastReplySha = f.sha;
-      localStorage.setItem('ai-relay-last-reply', text);
+      localStorage.setItem('ai-relay-last-reply', raw);
       localStorage.setItem('ai-relay-last-reply-sha', f.sha);
-      if (text !== WELCOME && !history.some(m => m.who === 'muse' && m.text === text)) addMsg('muse', text);
-      $('status').textContent = '已连接，每 10 秒查一次回复';
+      if (clean !== WELCOME && clean !== WELCOME_ALT && !history.some(m => m.who === 'muse' && stripStamp(m.text) === clean)) {
+        addMsg('muse', clean);
+      }
+      updateIdleOrWaitingStatus();
       return;
     }
-    const changed = f.sha ? (f.sha !== lastReplySha) : (text !== lastReply);
+
+    let changed = false;
+    if (f.notModified) {
+      changed = false;
+    } else if (f.sha && lastReplySha) {
+      changed = (f.sha !== lastReplySha);
+    } else if (f.sha && !lastReplySha) {
+      changed = (raw !== lastReply && clean !== stripStamp(lastReply));
+      if (!changed) {
+        lastReply = raw;
+        lastReplySha = f.sha;
+        localStorage.setItem('ai-relay-last-reply', raw);
+        localStorage.setItem('ai-relay-last-reply-sha', f.sha);
+      }
+    } else {
+      changed = (raw !== lastReply && clean !== stripStamp(lastReply));
+    }
+
     if (changed) {
-      lastReply = text;
+      lastReply = raw;
       lastReplySha = f.sha;
-      localStorage.setItem('ai-relay-last-reply', text);
+      localStorage.setItem('ai-relay-last-reply', raw);
       localStorage.setItem('ai-relay-last-reply-sha', f.sha);
-      addMsg('muse', text);
+      setAwaiting(0);
+      addMsg('muse', clean);
       $('status').textContent = '小羊回你了';
     } else {
-      $('status').textContent = '已连接，每 10 秒查一次回复';
+      updateIdleOrWaitingStatus();
     }
   } catch (e) {
-    $('status').textContent = '连接失败，稍后重试';
+    $('status').textContent = '连接波动，自动重试中…';
+  } finally {
+    pollInFlight = false;
+    if (repollQueued) {
+      repollQueued = false;
+      scheduleNextPoll(0);
+    } else {
+      scheduleNextPoll();
+    }
   }
 }
+
+function triggerImmediatePoll() {
+  if (document.visibilityState === 'hidden') return;
+  if (Date.now() - lastPollDoneAt < 400 && !repollQueued) {
+    scheduleNextPoll();
+    return;
+  }
+  poll(true);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') triggerImmediatePoll();
+  else scheduleNextPoll();
+});
+window.addEventListener('focus', triggerImmediatePoll);
+window.addEventListener('pageshow', triggerImmediatePoll);
+window.addEventListener('online', triggerImmediatePoll);
+
 async function loadInitial() {
   try {
-    const f = await fetchFile('from-user.md');
-    const text = f.text.replace(/\n\n<!--.*?-->\s*$/, '');
-    if (text && text !== USER_PLACEHOLDER && !history.some(m => m.who === 'you' && m.text === text)) addMsg('you', text);
+    const f = await fetchFile('from-user.md', { conditional: false });
+    const text = f.text;
+    if (text && text !== USER_PLACEHOLDER) {
+      // Split batched messages if separated by --- so none are hidden on fresh load
+      const parts = text.split(/\n\n---\n\n/).map(s => s.trim()).filter(Boolean);
+      parts.forEach(p => {
+        if (!history.some(m => m.who === 'you' && stripStamp(m.text) === p)) addMsg('you', p);
+      });
+    }
   } catch (e) {}
 }
 render();
 loadInitial();
-poll();
-setInterval(poll, 10000);
+poll(true);
 </script>
 </body>
 </html>

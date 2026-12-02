@@ -448,6 +448,186 @@
     letter-spacing: 0.01em;
   }
 
+  /* Sidebar: conversation list */
+  #menuBtn {
+    display: none;
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 260px;
+    background: #f4f2ee;
+    border-right: 1px solid var(--border);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    padding: 14px 12px;
+  }
+
+  .side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px 12px;
+  }
+
+  .side-title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  #newChat {
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+    font-family: inherit;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
+  #newChat:hover {
+    background: var(--bg);
+  }
+
+  #threadList {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .thread-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 13.5px;
+    color: var(--ink-secondary);
+    border: 1px solid transparent;
+  }
+
+  .thread-item:hover {
+    background: rgba(28, 25, 23, 0.05);
+  }
+
+  .thread-item.active {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--border);
+  }
+
+  .thread-item .t-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #b45309;
+    flex-shrink: 0;
+  }
+
+  .thread-item .t-title {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .thread-item .t-del {
+    display: none;
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .thread-item:hover .t-del,
+  .thread-item.active .t-del {
+    display: block;
+  }
+
+  .thread-item .t-del:hover {
+    background: rgba(28, 25, 23, 0.08);
+    color: var(--ink);
+  }
+
+  .side-hint {
+    margin: 12px 6px 2px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    line-height: 1.6;
+  }
+
+  #backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(28, 25, 23, 0.25);
+    z-index: 45;
+  }
+
+  @media (min-width: 900px) {
+    header {
+      margin-left: 260px;
+    }
+
+    .dock {
+      left: 260px;
+    }
+
+    main {
+      max-width: calc(var(--col-width) + 308px);
+      padding: 28px 24px 168px 284px;
+    }
+  }
+
+  @media (max-width: 899px) {
+    #menuBtn {
+      display: inline-flex;
+    }
+
+    #sidebar {
+      transform: translateX(-102%);
+      transition: transform 0.22s ease;
+      box-shadow: 0 0 32px rgba(28, 25, 23, 0.18);
+    }
+
+    #sidebar.open {
+      transform: none;
+    }
+
+    #backdrop.show {
+      display: block;
+    }
+  }
+
   /* Mobile optimization */
   @media (max-width: 600px) {
     .header-inner {
@@ -515,6 +695,7 @@
 <body>
 <header>
   <div class="header-inner">
+    <button type="button" id="menuBtn" aria-label="对话列表">&#9776;</button>
     <div class="brand">
       <span class="brand-avatar" aria-hidden="true"></span>
       <div class="brand-text">
@@ -538,6 +719,15 @@
     </details>
   </div>
 </header>
+<div id="backdrop"></div>
+<aside id="sidebar">
+  <div class="side-head">
+    <span class="side-title">对话</span>
+    <button type="button" id="newChat">+ 新对话</button>
+  </div>
+  <div id="threadList"></div>
+  <p class="side-hint">每个对话独立保存，只在你这台设备上。点左上角可以收起列表。</p>
+</aside>
 <main>
   <div id="chat"></div>
 </main>
@@ -560,10 +750,65 @@ const $ = id => document.getElementById(id);
 const b64 = s => btoa(unescape(encodeURIComponent(s)));
 const unb64 = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
 
-let history = [];
-try { history = JSON.parse(localStorage.getItem('ai-relay-history') || '[]'); } catch (e) { history = []; }
+// ---- 多对话：每个对话独立保存，只存在当前浏览器本地 ----
+// 旧版单条历史首次运行时并入一个默认对话。
+let threads = [];
+let activeThreadId = localStorage.getItem('ai-relay-active-thread') || '';
+let lastSentThreadId = localStorage.getItem('ai-relay-last-sent-thread') || '';
+try { threads = JSON.parse(localStorage.getItem('ai-relay-threads') || '[]'); } catch (e) { threads = []; }
+if (!Array.isArray(threads)) threads = [];
+if (threads.length === 0) {
+  let old = [];
+  try { old = JSON.parse(localStorage.getItem('ai-relay-history') || '[]'); } catch (e) { old = []; }
+  threads = [{ id: 't-' + Date.now().toString(36), title: '和小羊的对话', messages: Array.isArray(old) ? old : [], createdAt: Date.now(), updatedAt: Date.now(), unread: false }];
+}
+if (!threads.some(t => t.id === activeThreadId)) activeThreadId = threads[0].id;
+if (!threads.some(t => t.id === lastSentThreadId)) lastSentThreadId = activeThreadId;
 let lastReply = localStorage.getItem('ai-relay-last-reply') || '';
 let lastReplySha = localStorage.getItem('ai-relay-last-reply-sha') || '';
+
+function activeThread() { return threads.find(t => t.id === activeThreadId) || threads[0]; }
+function saveThreads() {
+  try {
+    localStorage.setItem('ai-relay-threads', JSON.stringify(threads.map(t => ({ id: t.id, title: t.title, messages: t.messages.slice(-100), createdAt: t.createdAt, updatedAt: t.updatedAt, unread: !!t.unread }))));
+    localStorage.setItem('ai-relay-active-thread', activeThreadId);
+    localStorage.setItem('ai-relay-last-sent-thread', lastSentThreadId);
+  } catch (e) {}
+}
+function threadTitleFrom(text) {
+  const s = (text || '').replace(/\s+/g, ' ').trim();
+  return s.length > 18 ? s.slice(0, 18) + '\u2026' : (s || '新对话');
+}
+function newThread() {
+  const t = { id: 't-' + Date.now().toString(36) + Math.floor(Math.random() * 1000), title: '新对话', messages: [], createdAt: Date.now(), updatedAt: Date.now(), unread: false };
+  threads.unshift(t);
+  activeThreadId = t.id;
+  saveThreads();
+  render();
+  closeSidebar();
+  $('msg').focus();
+}
+function switchThread(id) {
+  if (!threads.some(t => t.id === id)) return;
+  activeThreadId = id;
+  activeThread().unread = false;
+  saveThreads();
+  render();
+  closeSidebar();
+}
+function deleteThread(id, ev) {
+  if (ev) ev.stopPropagation();
+  if (!threads.some(t => t.id === id)) return;
+  if (!confirm('删除这个对话？只删你浏览器里的记录。')) return;
+  threads = threads.filter(t => t.id !== id);
+  if (threads.length === 0) threads.push({ id: 't-' + Date.now().toString(36), title: '新对话', messages: [], createdAt: Date.now(), updatedAt: Date.now(), unread: false });
+  if (activeThreadId === id) activeThreadId = threads[0].id;
+  if (lastSentThreadId === id) lastSentThreadId = activeThreadId;
+  saveThreads();
+  render();
+}
+function openSidebar() { $('sidebar').classList.add('open'); $('backdrop').classList.add('show'); }
+function closeSidebar() { $('sidebar').classList.remove('open'); $('backdrop').classList.remove('show'); }
 
 // Read a relay file fresh: prefer the GitHub Contents API with the user's
 // token (authoritative, no CDN cache); fall back to raw without a token.
@@ -580,13 +825,11 @@ async function fetchFile(name) {
   return { text: (await res.text()).trim(), sha: '' };
 }
 
-function saveHistory() {
-  try { localStorage.setItem('ai-relay-history', JSON.stringify(history.slice(-100))); } catch (e) {}
-}
 function render() {
+  const t = activeThread();
   const chat = $('chat');
   chat.innerHTML = '';
-  history.forEach(m => {
+  t.messages.forEach(m => {
     const meta = document.createElement('div');
     meta.className = 'meta ' + (m.who === 'you' ? 'you' : '');
     meta.textContent = (m.who === 'you' ? '你' : '小羊') + ' · ' + (m.time || '');
@@ -597,10 +840,44 @@ function render() {
     chat.appendChild(div);
   });
   window.scrollTo(0, document.body.scrollHeight);
+  renderThreadList();
 }
-function addMsg(who, text) {
-  history.push({ who, text, time: new Date().toLocaleString('zh-CN', { hour12: false }) });
-  saveHistory();
+function renderThreadList() {
+  const list = $('threadList');
+  list.innerHTML = '';
+  threads.forEach(t => {
+    const item = document.createElement('div');
+    item.className = 'thread-item' + (t.id === activeThreadId ? ' active' : '');
+    item.onclick = () => switchThread(t.id);
+    if (t.unread) {
+      const dot = document.createElement('span');
+      dot.className = 't-dot';
+      item.appendChild(dot);
+    }
+    const title = document.createElement('span');
+    title.className = 't-title';
+    title.textContent = t.title;
+    item.appendChild(title);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 't-del';
+    del.textContent = '\u00d7';
+    del.title = '删除对话';
+    del.onclick = ev => deleteThread(t.id, ev);
+    item.appendChild(del);
+    list.appendChild(item);
+  });
+}
+function addMsg(who, text, threadId) {
+  const t = threads.find(x => x.id === (threadId || activeThreadId)) || activeThread();
+  t.messages.push({ who, text, time: new Date().toLocaleString('zh-CN', { hour12: false }) });
+  t.updatedAt = Date.now();
+  if (who === 'you') {
+    lastSentThreadId = t.id;
+    if (t.messages.filter(m => m.who === 'you').length === 1) t.title = threadTitleFrom(text);
+  }
+  if (who === 'muse' && t.id !== activeThreadId) t.unread = true;
+  saveThreads();
   render();
 }
 function token() { return (localStorage.getItem('ai-relay-token') || '').trim(); }
@@ -656,7 +933,7 @@ async function poll() {
       lastReplySha = f.sha;
       localStorage.setItem('ai-relay-last-reply', text);
       localStorage.setItem('ai-relay-last-reply-sha', f.sha);
-      if (text !== WELCOME && !history.some(m => m.who === 'muse' && m.text === text)) addMsg('muse', text);
+      if (text !== WELCOME && !threads.some(th => th.messages.some(m => m.who === 'muse' && m.text === text))) addMsg('muse', text, lastSentThreadId);
       $('status').textContent = '已连接，每 30 秒查一次回复';
       return;
     }
@@ -666,8 +943,8 @@ async function poll() {
       lastReplySha = f.sha;
       localStorage.setItem('ai-relay-last-reply', text);
       localStorage.setItem('ai-relay-last-reply-sha', f.sha);
-      addMsg('muse', text);
-      $('status').textContent = '小羊回你了';
+      addMsg('muse', text, lastSentThreadId);
+      $('status').textContent = lastSentThreadId === activeThreadId ? '小羊回你了' : '小羊在另一个对话里回你了';
     } else {
       $('status').textContent = '已连接，每 30 秒查一次回复';
     }
@@ -679,9 +956,12 @@ async function loadInitial() {
   try {
     const f = await fetchFile('from-user.md');
     const text = f.text.replace(/\n\n<!--.*?-->\s*$/, '');
-    if (text && text !== USER_PLACEHOLDER && !history.some(m => m.who === 'you' && m.text === text)) addMsg('you', text);
+    if (text && text !== USER_PLACEHOLDER && !threads.some(th => th.messages.some(m => m.who === 'you' && m.text === text))) addMsg('you', text);
   } catch (e) {}
 }
+$('menuBtn').onclick = () => { $('sidebar').classList.contains('open') ? closeSidebar() : openSidebar(); };
+$('backdrop').onclick = closeSidebar;
+$('newChat').onclick = newThread;
 render();
 loadInitial();
 poll();

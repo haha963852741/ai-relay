@@ -55,6 +55,22 @@ const unb64 = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
 let history = [];
 try { history = JSON.parse(localStorage.getItem('ai-relay-history') || '[]'); } catch (e) { history = []; }
 let lastReply = localStorage.getItem('ai-relay-last-reply') || '';
+let lastReplySha = localStorage.getItem('ai-relay-last-reply-sha') || '';
+
+// Read a relay file fresh: prefer the GitHub Contents API with the user's
+// token (authoritative, no CDN cache); fall back to raw without a token.
+async function fetchFile(name) {
+  const t = token();
+  if (t) {
+    const res = await fetch(API + name + '?ref=' + BRANCH, { headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error('API ' + res.status);
+    const data = await res.json();
+    return { text: unb64(data.content || '').trim(), sha: data.sha || '' };
+  }
+  const res = await fetch(rawUrl(name), { cache: 'no-store' });
+  if (!res.ok) throw new Error('raw ' + res.status);
+  return { text: (await res.text()).trim(), sha: '' };
+}
 
 function saveHistory() {
   try { localStorage.setItem('ai-relay-history', JSON.stringify(history.slice(-100))); } catch (e) {}
@@ -124,20 +140,24 @@ $('msg').addEventListener('keydown', e => {
 
 async function poll() {
   try {
-    const res = await fetch(rawUrl('to-user.md'), { cache: 'no-store' });
-    if (!res.ok) { $('status').textContent = '读回复失败 ' + res.status; return; }
-    const text = (await res.text()).trim();
+    const f = await fetchFile('to-user.md');
+    const text = f.text;
     if (!text) return;
     if (lastReply === '') {
       lastReply = text;
+      lastReplySha = f.sha;
       localStorage.setItem('ai-relay-last-reply', text);
+      localStorage.setItem('ai-relay-last-reply-sha', f.sha);
       if (text !== WELCOME && !history.some(m => m.who === 'muse' && m.text === text)) addMsg('muse', text);
       $('status').textContent = '已连接，每 30 秒查一次回复';
       return;
     }
-    if (text !== lastReply) {
+    const changed = f.sha ? (f.sha !== lastReplySha) : (text !== lastReply);
+    if (changed) {
       lastReply = text;
+      lastReplySha = f.sha;
       localStorage.setItem('ai-relay-last-reply', text);
+      localStorage.setItem('ai-relay-last-reply-sha', f.sha);
       addMsg('muse', text);
       $('status').textContent = '小羊回你了';
     } else {
@@ -149,9 +169,8 @@ async function poll() {
 }
 async function loadInitial() {
   try {
-    const res = await fetch(rawUrl('from-user.md'), { cache: 'no-store' });
-    if (!res.ok) return;
-    const text = (await res.text()).trim().replace(/\n\n<!--.*?-->\s*$/, '');
+    const f = await fetchFile('from-user.md');
+    const text = f.text.replace(/\n\n<!--.*?-->\s*$/, '');
     if (text && text !== USER_PLACEHOLDER && !history.some(m => m.who === 'you' && m.text === text)) addMsg('you', text);
   } catch (e) {}
 }
